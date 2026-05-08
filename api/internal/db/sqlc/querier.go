@@ -11,15 +11,19 @@ import (
 )
 
 type Querier interface {
+	ClaimReviewItem(ctx context.Context, claimedBy pgtype.Text) (ReviewQueue, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLog, error)
 	CreateDecision(ctx context.Context, arg CreateDecisionParams) (Decision, error)
 	CreatePipeline(ctx context.Context, arg CreatePipelineParams) (Pipeline, error)
 	CreateRule(ctx context.Context, arg CreateRuleParams) (Rule, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	EnqueueReview(ctx context.Context, arg EnqueueReviewParams) (ReviewQueue, error)
 	GetPipeline(ctx context.Context, id pgtype.UUID) (Pipeline, error)
 	GetUserByClerkID(ctx context.Context, clerkID string) (User, error)
+	ListActiveWebhooksForPipeline(ctx context.Context, pipelineID pgtype.UUID) ([]WebhookEndpoint, error)
 	ListPipelinesForUser(ctx context.Context, userID pgtype.UUID) ([]Pipeline, error)
 	ListRulesForPipeline(ctx context.Context, pipelineID pgtype.UUID) ([]Rule, error)
+	ResolveReviewItem(ctx context.Context, arg ResolveReviewItemParams) (ReviewQueue, error)
 }
 
 var _ Querier = (*Queries)(nil)

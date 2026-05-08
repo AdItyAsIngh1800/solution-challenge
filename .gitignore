@@ -91,3 +91,7 @@ design.md
 mvp_todo_list.md
 prd.md
 techstack.md
+
+.agents/
+.claude/
+skills-lock.json

@@ -40,3 +40,35 @@ RETURNING *;
 INSERT INTO audit_log (decision_id, details)
 VALUES ($1, $2)
 RETURNING *;
+
+-- name: EnqueueReview :one
+INSERT INTO review_queue (decision_id, pipeline_id)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: ClaimReviewItem :one
+UPDATE review_queue
+SET status = 'CLAIMED',
+    claimed_by = $1,
+    claimed_at = NOW()
+WHERE id = (
+    SELECT id FROM review_queue
+    WHERE status = 'PENDING'
+    ORDER BY created_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING *;
+
+-- name: ResolveReviewItem :one
+UPDATE review_queue
+SET status = 'RESOLVED',
+    resolution = $2,
+    note = $3,
+    resolved_at = NOW()
+WHERE id = $1
+RETURNING *;
+
+-- name: ListActiveWebhooksForPipeline :many
+SELECT * FROM webhook_endpoints
+WHERE pipeline_id = $1 AND active = TRUE;

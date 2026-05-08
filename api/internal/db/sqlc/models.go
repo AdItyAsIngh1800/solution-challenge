@@ -32,6 +32,19 @@ type Pipeline struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ReviewQueue struct {
+	ID         pgtype.UUID        `json:"id"`
+	DecisionID pgtype.UUID        `json:"decision_id"`
+	PipelineID pgtype.UUID        `json:"pipeline_id"`
+	Status     string             `json:"status"`
+	ClaimedBy  pgtype.Text        `json:"claimed_by"`
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
+	ResolvedAt pgtype.Timestamptz `json:"resolved_at"`
+	Resolution pgtype.Text        `json:"resolution"`
+	Note       pgtype.Text        `json:"note"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type Rule struct {
 	ID                 pgtype.UUID        `json:"id"`
 	PipelineID         pgtype.UUID        `json:"pipeline_id"`
@@ -51,4 +64,14 @@ type User struct {
 	Role      string             `json:"role"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WebhookEndpoint struct {
+	ID         pgtype.UUID        `json:"id"`
+	PipelineID pgtype.UUID        `json:"pipeline_id"`
+	Url        string             `json:"url"`
+	Secret     string             `json:"secret"`
+	Active     bool               `json:"active"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }

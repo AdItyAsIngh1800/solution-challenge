@@ -11,6 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimReviewItem = `-- name: ClaimReviewItem :one
+UPDATE review_queue
+SET status = 'CLAIMED',
+    claimed_by = $1,
+    claimed_at = NOW()
+WHERE id = (
+    SELECT id FROM review_queue
+    WHERE status = 'PENDING'
+    ORDER BY created_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING id, decision_id, pipeline_id, status, claimed_by, claimed_at, resolved_at, resolution, note, created_at
+`
+
+func (q *Queries) ClaimReviewItem(ctx context.Context, claimedBy pgtype.Text) (ReviewQueue, error) {
+	row := q.db.QueryRow(ctx, claimReviewItem, claimedBy)
+	var i ReviewQueue
+	err := row.Scan(
+		&i.ID,
+		&i.DecisionID,
+		&i.PipelineID,
+		&i.Status,
+		&i.ClaimedBy,
+		&i.ClaimedAt,
+		&i.ResolvedAt,
+		&i.Resolution,
+		&i.Note,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createAuditLog = `-- name: CreateAuditLog :one
 INSERT INTO audit_log (decision_id, details)
 VALUES ($1, $2)
@@ -150,6 +183,35 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const enqueueReview = `-- name: EnqueueReview :one
+INSERT INTO review_queue (decision_id, pipeline_id)
+VALUES ($1, $2)
+RETURNING id, decision_id, pipeline_id, status, claimed_by, claimed_at, resolved_at, resolution, note, created_at
+`
+
+type EnqueueReviewParams struct {
+	DecisionID pgtype.UUID `json:"decision_id"`
+	PipelineID pgtype.UUID `json:"pipeline_id"`
+}
+
+func (q *Queries) EnqueueReview(ctx context.Context, arg EnqueueReviewParams) (ReviewQueue, error) {
+	row := q.db.QueryRow(ctx, enqueueReview, arg.DecisionID, arg.PipelineID)
+	var i ReviewQueue
+	err := row.Scan(
+		&i.ID,
+		&i.DecisionID,
+		&i.PipelineID,
+		&i.Status,
+		&i.ClaimedBy,
+		&i.ClaimedAt,
+		&i.ResolvedAt,
+		&i.Resolution,
+		&i.Note,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPipeline = `-- name: GetPipeline :one
 SELECT id, user_id, name, description, created_at, updated_at FROM pipelines
 WHERE id = $1 LIMIT 1
@@ -186,6 +248,39 @@ func (q *Queries) GetUserByClerkID(ctx context.Context, clerkID string) (User, e
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listActiveWebhooksForPipeline = `-- name: ListActiveWebhooksForPipeline :many
+SELECT id, pipeline_id, url, secret, active, created_at, updated_at FROM webhook_endpoints
+WHERE pipeline_id = $1 AND active = TRUE
+`
+
+func (q *Queries) ListActiveWebhooksForPipeline(ctx context.Context, pipelineID pgtype.UUID) ([]WebhookEndpoint, error) {
+	rows, err := q.db.Query(ctx, listActiveWebhooksForPipeline, pipelineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WebhookEndpoint
+	for rows.Next() {
+		var i WebhookEndpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.PipelineID,
+			&i.Url,
+			&i.Secret,
+			&i.Active,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPipelinesForUser = `-- name: ListPipelinesForUser :many
@@ -255,4 +350,38 @@ func (q *Queries) ListRulesForPipeline(ctx context.Context, pipelineID pgtype.UU
 		return nil, err
 	}
 	return items, nil
+}
+
+const resolveReviewItem = `-- name: ResolveReviewItem :one
+UPDATE review_queue
+SET status = 'RESOLVED',
+    resolution = $2,
+    note = $3,
+    resolved_at = NOW()
+WHERE id = $1
+RETURNING id, decision_id, pipeline_id, status, claimed_by, claimed_at, resolved_at, resolution, note, created_at
+`
+
+type ResolveReviewItemParams struct {
+	ID         pgtype.UUID `json:"id"`
+	Resolution pgtype.Text `json:"resolution"`
+	Note       pgtype.Text `json:"note"`
+}
+
+func (q *Queries) ResolveReviewItem(ctx context.Context, arg ResolveReviewItemParams) (ReviewQueue, error) {
+	row := q.db.QueryRow(ctx, resolveReviewItem, arg.ID, arg.Resolution, arg.Note)
+	var i ReviewQueue
+	err := row.Scan(
+		&i.ID,
+		&i.DecisionID,
+		&i.PipelineID,
+		&i.Status,
+		&i.ClaimedBy,
+		&i.ClaimedAt,
+		&i.ResolvedAt,
+		&i.Resolution,
+		&i.Note,
+		&i.CreatedAt,
+	)
+	return i, err
 }
