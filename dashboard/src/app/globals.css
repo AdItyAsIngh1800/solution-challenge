@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Bias Firewall design tokens. Source of truth: DESIGN.md §4.
+ * The palette is defined here so non-Tailwind contexts (Radix portals,
+ * inline SVG, third-party widgets) can read the same values.
+ */
+@layer base {
+  :root {
+    /* Brand */
+    --bf-brand-dark: #0f172a;   /* Navy 950 — sidebar/navbar bg, headings */
+    --bf-brand-mid:  #1e293b;   /* Navy 800 — dark card bg, secondary on dark */
+
+    /* Primary (amber) */
+    --bf-primary:      #f59e0b;
+    --bf-primary-dark: #d97706;
+    --bf-primary-deep: #b45309;
+
+    /* Verdict semantics */
+    --bf-danger:        #ef4444;
+    --bf-danger-light:  #fee2e2;
+    --bf-danger-text:   #991b1b;
+    --bf-warning:       #eab308;
+    --bf-warning-light: #fef9c3;
+    --bf-warning-text:  #854d0e;
+    --bf-success:       #22c55e;
+    --bf-success-light: #dcfce7;
+    --bf-success-text:  #166534;
+
+    /* Neutrals */
+    --bf-neutral-50:  #f8fafc;
+    --bf-neutral-200: #e2e8f0;
+    --bf-neutral-500: #64748b;
+    --bf-neutral-900: #1e293b;
+    --bf-white:       #ffffff;
+
+    /* Type — populated by next/font in app/layout.tsx */
+    --bf-font-sans: "Inter", system-ui, sans-serif;
+    --bf-font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+    /* Layout */
+    --bf-sidebar-width: 240px;
+    --bf-bottomnav-height: 64px;
+  }
+
+  html, body {
+    background-color: var(--bf-neutral-50);
+    color: var(--bf-neutral-900);
+    font-family: var(--bf-font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Compliance product → AAA contrast for body text. */
+  body {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--bf-primary);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Skip-to-content link, hidden until focused. */
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 8px;
+    background: var(--bf-brand-dark);
+    color: var(--bf-white);
+    padding: 8px 16px;
+    border-radius: 4px;
+    z-index: 100;
+  }
+  .skip-link:focus {
+    left: 8px;
+  }
+}
