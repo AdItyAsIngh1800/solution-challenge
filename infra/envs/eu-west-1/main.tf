@@ -47,14 +47,6 @@ module "alb" {
   certificate_arn = var.certificate_arn
 }
 
-module "rds" {
-  source          = "../../modules/rds"
-  environment     = local.env
-  vpc_id          = module.vpc.vpc_id
-  private_subnets = module.vpc.private_subnets
-  db_password     = var.db_password
-  allowed_sg_id   = module.ecs.ecs_tasks_sg_id
-}
 
 module "elasticache" {
   source          = "../../modules/elasticache"
@@ -77,9 +69,9 @@ module "ecs" {
 }
 
 variable "certificate_arn" { type = string }
-variable "db_password"     { type = string; sensitive = true }
+
 variable "ecr_image_uri"   { type = string }
 
 output "alb_dns_name"    { value = module.alb.alb_dns_name }
-output "db_endpoint"     { value = module.rds.db_endpoint }
+
 output "redis_endpoint"  { value = module.elasticache.redis_endpoint }
