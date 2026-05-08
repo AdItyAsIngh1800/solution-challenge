@@ -9,6 +9,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/async"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/engine"
 )
@@ -16,18 +17,20 @@ import (
 const idempotencyTTL = 60 * time.Second
 
 type EvaluateHandler struct {
-	logger *zap.Logger
-	pgPool *db.Pool
-	redis  *db.RedisClient
-	rules  *engine.RuleCache
+	logger    *zap.Logger
+	pgPool    *db.Pool
+	redis     *db.RedisClient
+	rules     *engine.RuleCache
+	persister *async.Persister
 }
 
-func NewEvaluateHandler(logger *zap.Logger, pgPool *db.Pool, redisClient *db.RedisClient, rules *engine.RuleCache) *EvaluateHandler {
+func NewEvaluateHandler(logger *zap.Logger, pgPool *db.Pool, redisClient *db.RedisClient, rules *engine.RuleCache, persister *async.Persister) *EvaluateHandler {
 	return &EvaluateHandler{
-		logger: logger,
-		pgPool: pgPool,
-		redis:  redisClient,
-		rules:  rules,
+		logger:    logger,
+		pgPool:    pgPool,
+		redis:     redisClient,
+		rules:     rules,
+		persister: persister,
 	}
 }
 
@@ -113,6 +116,21 @@ func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("failed to marshal response", zap.Error(err))
 		w.WriteHeader(http.StatusInternalServerError)
 		return
+	}
+
+	if h.persister != nil {
+		metricsJSON, _ := json.Marshal(result.MetricResults)
+		h.persister.Submit(async.EvaluationEvent{
+			PipelineID:    req.PipelineID,
+			Verdict:       string(result.Verdict),
+			FailedRuleID:  result.FailedRuleID,
+			Reason:        result.FailureReason,
+			Decision:      req.Decision,
+			Attributes:    req.Attributes,
+			ModelOutput:   req.ModelOutput,
+			MetricResults: metricsJSON,
+			ReceivedAt:    time.Now().UTC(),
+		})
 	}
 
 	if idempotencyKey != "" {

@@ -13,11 +13,14 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/async"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/config"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/engine"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/handler"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/middleware"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/notify"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/worker"
 )
 
 func main() {
@@ -60,7 +63,26 @@ func main() {
 	}
 	defer stopSub() //nolint:errcheck
 
-	evaluateHandler := handler.NewEvaluateHandler(logger, pgPool, redisClient, ruleCache)
+	asyncCtx, asyncCancel := context.WithCancel(context.Background())
+	defer asyncCancel()
+
+	notifier := buildNotifier(asyncCtx, logger)
+
+	webhookDeliverer := async.NewWebhookDeliverer(logger, pgPool, async.WebhookOptions{})
+	webhookDeliverer.Start(asyncCtx)
+
+	persister := async.NewPersister(logger, pgPool, async.PersisterOptions{
+		Webhooks: webhookDeliverer,
+		Notifier: notifier,
+	})
+	persister.Start(asyncCtx)
+
+	reviewProcessor := worker.NewReviewProcessor(logger, pgPool, notifier, worker.ReviewProcessorOptions{
+		WorkerID: workerID(cfg.App.Env),
+	})
+	go reviewProcessor.Run(asyncCtx)
+
+	evaluateHandler := handler.NewEvaluateHandler(logger, pgPool, redisClient, ruleCache, persister)
 	
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +124,32 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		logger.Error("shutdown error", zap.Error(err))
 	}
+
+	asyncCancel()
+	persister.Stop()
+	webhookDeliverer.Stop()
+}
+
+func buildNotifier(ctx context.Context, logger *zap.Logger) async.Notifier {
+	topicARN := os.Getenv("REVIEW_NOTIFICATION_SNS_TOPIC_ARN")
+	if topicARN == "" {
+		return notify.NoopNotifier{Logger: logger}
+	}
+	n, err := notify.NewSNSNotifier(ctx, logger, topicARN)
+	if err != nil {
+		logger.Warn("failed to init SNS notifier; falling back to noop", zap.Error(err))
+		return notify.NoopNotifier{Logger: logger}
+	}
+	logger.Info("SNS notifier configured", zap.String("topic_arn", topicARN))
+	return n
+}
+
+func workerID(env string) string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown"
+	}
+	return env + "/" + host
 }
 
 func buildLogger() *zap.Logger {
