@@ -1,0 +1,133 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/engine"
+)
+
+const idempotencyTTL = 60 * time.Second
+
+type EvaluateHandler struct {
+	logger *zap.Logger
+	pgPool *db.Pool
+	redis  *db.RedisClient
+	rules  *engine.RuleCache
+}
+
+func NewEvaluateHandler(logger *zap.Logger, pgPool *db.Pool, redisClient *db.RedisClient, rules *engine.RuleCache) *EvaluateHandler {
+	return &EvaluateHandler{
+		logger: logger,
+		pgPool: pgPool,
+		redis:  redisClient,
+		rules:  rules,
+	}
+}
+
+type EvaluateRequest struct {
+	PipelineID  string                                  `json:"pipeline_id"`
+	Decision    string                                  `json:"decision"`
+	Attributes  map[string]interface{}                  `json:"attributes"`
+	ModelOutput map[string]interface{}                  `json:"model_output,omitempty"`
+	CohortStats map[string]map[string]engine.GroupStats `json:"cohort_stats,omitempty"`
+	Context     map[string]interface{}                  `json:"context,omitempty"`
+}
+
+type EvaluateResponse struct {
+	Verdict       string                 `json:"verdict"`
+	FailedRuleID  string                 `json:"failed_rule_id,omitempty"`
+	Reason        string                 `json:"reason,omitempty"`
+	MetricResults []engine.MetricResult  `json:"metric_results,omitempty"`
+}
+
+func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
+	var req EvaluateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.logger.Error("failed to decode request body", zap.Error(err))
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request payload"})
+		return
+	}
+
+	if req.PipelineID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pipeline_id is required"})
+		return
+	}
+	if req.Decision == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decision is required"})
+		return
+	}
+	if len(req.Attributes) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "attributes are required"})
+		return
+	}
+
+	// Idempotency check (Task 2.3)
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey != "" {
+		redisKey := "idempotency:" + idempotencyKey
+		val, err := h.redis.Get(r.Context(), redisKey).Result()
+		if err == nil && val != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Idempotency-Cache", "HIT")
+			_, _ = w.Write([]byte(val))
+			return
+		} else if err != nil && !errors.Is(err, goredis.Nil) {
+			h.logger.Warn("idempotency cache read failed", zap.Error(err))
+		}
+	}
+
+	rules, err := h.rules.Get(r.Context(), req.PipelineID)
+	if err != nil {
+		h.logger.Error("failed to load rules", zap.String("pipeline_id", req.PipelineID), zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load rules"})
+		return
+	}
+
+	result, err := engine.Evaluate(engine.EvaluationContext{
+		Attributes:  req.Attributes,
+		ModelOutput: req.ModelOutput,
+		CohortStats: req.CohortStats,
+	}, rules)
+	if err != nil {
+		h.logger.Error("evaluation failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "evaluation failed"})
+		return
+	}
+
+	resp := EvaluateResponse{
+		Verdict:       string(result.Verdict),
+		FailedRuleID:  result.FailedRuleID,
+		Reason:        result.FailureReason,
+		MetricResults: result.MetricResults,
+	}
+
+	respBytes, err := json.Marshal(resp)
+	if err != nil {
+		h.logger.Error("failed to marshal response", zap.Error(err))
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	if idempotencyKey != "" {
+		redisKey := "idempotency:" + idempotencyKey
+		if err := h.redis.Set(r.Context(), redisKey, string(respBytes), idempotencyTTL).Err(); err != nil {
+			h.logger.Warn("idempotency cache write failed", zap.Error(err))
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(respBytes)
+}
+
+func writeJSON(w http.ResponseWriter, status int, body interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

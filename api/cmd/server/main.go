@@ -15,7 +15,9 @@ import (
 
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/config"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/engine"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/handler"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/middleware"
 )
 
 func main() {
@@ -51,11 +53,27 @@ func main() {
 	r.Get("/health", health.Health)
 	r.Get("/ready", health.Ready)
 
-	// v1 routes (stubs — populated in Phase 2)
+	ruleCache := engine.NewRuleCache(logger, redisClient.Client)
+	stopSub, err := ruleCache.SubscribeInvalidations(context.Background())
+	if err != nil {
+		logger.Fatal("failed to subscribe to rule invalidations", zap.Error(err))
+	}
+	defer stopSub() //nolint:errcheck
+
+	evaluateHandler := handler.NewEvaluateHandler(logger, pgPool, redisClient, ruleCache)
+	
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"message":"pong"}`)) //nolint:errcheck
+		})
+
+		// Protected routes
+		r.Group(func(r chi.Router) {
+			// Require authentication
+			r.Use(middleware.AuthMiddleware(logger, cfg.Clerk.SecretKey))
+			
+			r.Post("/evaluate", evaluateHandler.Evaluate)
 		})
 	})
 
