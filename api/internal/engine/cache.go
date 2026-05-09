@@ -44,6 +44,10 @@ func NewRuleCache(logger *zap.Logger, rdb *goredis.Client) *RuleCache {
 // Get returns the rules for a pipeline, loading from Redis on a miss.
 // A pipeline with no configured rules returns (nil, nil) — the engine treats
 // that as ALLOW.
+//
+// The hot path is the cache hit, which only takes the read lock. On a miss
+// we re-check under the write lock so concurrent first-callers don't all
+// stampede Redis (single-flight without an extra dependency).
 func (c *RuleCache) Get(ctx context.Context, pipelineID string) ([]Rule, error) {
 	c.mu.RLock()
 	rules, ok := c.byPipe[pipelineID]
@@ -51,6 +55,13 @@ func (c *RuleCache) Get(ctx context.Context, pipelineID string) ([]Rule, error) 
 	if ok {
 		return rules, nil
 	}
+
+	c.mu.Lock()
+	if rules, ok := c.byPipe[pipelineID]; ok {
+		c.mu.Unlock()
+		return rules, nil
+	}
+	c.mu.Unlock()
 
 	rules, err := c.loadFromRedis(ctx, pipelineID)
 	if err != nil {
