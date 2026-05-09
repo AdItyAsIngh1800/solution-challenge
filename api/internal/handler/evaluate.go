@@ -93,7 +93,7 @@ func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := engine.Evaluate(engine.EvaluationContext{
+	result, err := engine.EvaluateWithContext(r.Context(), engine.EvaluationContext{
 		Attributes:  req.Attributes,
 		ModelOutput: req.ModelOutput,
 		CohortStats: req.CohortStats,

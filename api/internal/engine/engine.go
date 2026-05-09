@@ -1,8 +1,14 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 )
+
+const tracerName = "github.com/AdItyAsIngh1800/solution-challenge/api/internal/engine"
 
 // Verdict represents the outcome of a rule evaluation
 type Verdict string
@@ -65,7 +71,18 @@ type EvaluationResult struct {
 // Evaluate evaluates a decision against a set of rules with zero I/O.
 // Order of precedence on failure: the first BLOCK wins, otherwise the first REVIEW.
 func Evaluate(ctx EvaluationContext, rules []Rule) (EvaluationResult, error) {
+	return EvaluateWithContext(context.Background(), ctx, rules)
+}
+
+// EvaluateWithContext is the trace-aware variant; the handler should always
+// call this so the engine span is parented to the HTTP span.
+func EvaluateWithContext(traceCtx context.Context, ctx EvaluationContext, rules []Rule) (EvaluationResult, error) {
+	_, span := otel.Tracer(tracerName).Start(traceCtx, "engine.Evaluate")
+	defer span.End()
+	span.SetAttributes(attribute.Int("rules.count", len(rules)))
+
 	if len(rules) == 0 {
+		span.SetAttributes(attribute.String("verdict", string(VerdictAllow)))
 		return EvaluationResult{Verdict: VerdictAllow}, nil
 	}
 
@@ -102,6 +119,7 @@ func Evaluate(ctx EvaluationContext, rules []Rule) (EvaluationResult, error) {
 
 	switch {
 	case firstBlock != nil:
+		span.SetAttributes(attribute.String("verdict", string(VerdictBlock)), attribute.String("rule.failed", firstBlock.RuleID))
 		return EvaluationResult{
 			Verdict:       VerdictBlock,
 			FailedRuleID:  firstBlock.RuleID,
@@ -109,6 +127,7 @@ func Evaluate(ctx EvaluationContext, rules []Rule) (EvaluationResult, error) {
 			MetricResults: results,
 		}, nil
 	case firstReview != nil:
+		span.SetAttributes(attribute.String("verdict", string(VerdictReview)), attribute.String("rule.failed", firstReview.RuleID))
 		return EvaluationResult{
 			Verdict:       VerdictReview,
 			FailedRuleID:  firstReview.RuleID,
@@ -116,6 +135,7 @@ func Evaluate(ctx EvaluationContext, rules []Rule) (EvaluationResult, error) {
 			MetricResults: results,
 		}, nil
 	default:
+		span.SetAttributes(attribute.String("verdict", string(VerdictAllow)))
 		return EvaluationResult{
 			Verdict:       VerdictAllow,
 			MetricResults: results,

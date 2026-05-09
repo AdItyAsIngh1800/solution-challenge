@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/riandyrn/otelchi"
 	"go.uber.org/zap"
 
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/async"
@@ -20,6 +21,7 @@ import (
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/handler"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/middleware"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/notify"
+	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/observability"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/worker"
 )
 
@@ -31,6 +33,18 @@ func main() {
 	if err != nil {
 		logger.Fatal("failed to load config", zap.Error(err))
 	}
+
+	tracerShutdown, err := observability.Setup(context.Background(), "bias-firewall-api", cfg.App.Env)
+	if err != nil {
+		logger.Warn("otel setup failed; continuing without tracing", zap.Error(err))
+	}
+	defer func() {
+		if tracerShutdown != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = tracerShutdown(ctx)
+		}
+	}()
 
 	pgPool, err := db.NewPostgresPool(context.Background(), cfg.Database)
 	if err != nil {
@@ -48,6 +62,7 @@ func main() {
 
 	r.Use(chimiddleware.RequestID)
 	r.Use(chimiddleware.RealIP)
+	r.Use(otelchi.Middleware("bias-firewall-api", otelchi.WithChiRoutes(r)))
 	r.Use(zapMiddleware(logger))
 	r.Use(chimiddleware.Recoverer)
 	r.Use(chimiddleware.Timeout(55 * time.Millisecond))
