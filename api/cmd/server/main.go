@@ -68,8 +68,10 @@ func main() {
 	r.Use(chimiddleware.Timeout(55 * time.Millisecond))
 
 	health := handler.NewHealthHandler(pgPool, redisClient)
-	r.Get("/health", health.Health)
-	r.Get("/ready", health.Ready)
+	// /health = liveness (shallow, always 200); /ready = readiness (deep, 503 on dep failure).
+	// Matches docs/api.md and standard k8s probe conventions.
+	r.Get("/health", health.Liveness)
+	r.Get("/ready", health.Readiness)
 
 	ruleCache := engine.NewRuleCache(logger, redisClient.Client)
 	stopSub, err := ruleCache.SubscribeInvalidations(context.Background())

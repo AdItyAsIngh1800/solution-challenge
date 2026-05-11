@@ -26,7 +26,20 @@ type healthResponse struct {
 	Checks    map[string]string `json:"checks"`
 }
 
-func (h *HealthHandler) Health(w http.ResponseWriter, r *http.Request) {
+// Liveness is the shallow probe — the process is running. Returns 200 with
+// no downstream checks so a Postgres or Redis blip never kills the pod.
+// Wire this at GET /health.
+func (h *HealthHandler) Liveness(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"status":"ok"}`)) //nolint:errcheck
+}
+
+// Readiness is the deep probe — the process is ready to accept traffic.
+// Pings Postgres and Redis; returns 503 if either is unavailable so the
+// load balancer can pull the pod out of rotation without restarting it.
+// Wire this at GET /ready.
+func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 
@@ -59,11 +72,4 @@ func (h *HealthHandler) Health(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Checks:    checks,
 	})
-}
-
-// Ready is a lightweight liveness probe — no downstream checks.
-func (h *HealthHandler) Ready(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`)) //nolint:errcheck
 }
