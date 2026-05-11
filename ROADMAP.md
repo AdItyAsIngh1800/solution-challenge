@@ -20,7 +20,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | 4 | Belt-and-braces `BEFORE UPDATE` / `BEFORE DELETE` triggers on `audit_log` that raise unless `current_user='bias_archive'`. | #3 | | ✅ `fe5c248` |
 | 5 | Go integration test: connect as `bias_app`, INSERT a row, assert UPDATE/DELETE raise. Gates SOC 2 PI1.4 in CI. | #3, #4 | | ✅ `a99acac` |
 | 6 | Rename `CLERK_SECRET` → `CLERK_SECRET_KEY` in `config.go` with a `requireEither(...)` shim that logs a deprecation warning on the legacy name. | — | | ✅ `cef2ebc` |
-| 7 | Update `tests/e2e/docker-compose.yml`, `dashboard/.env.example`, Terraform Secrets Manager templates to the new name. | #6 | | |
+| 7 | Update `tests/e2e/docker-compose.yml`, `dashboard/.env.example`, Terraform Secrets Manager templates to the new name. | #6 | | ✅ `fcb8a0d` |
 
 
 ## 🟠 Security & perf hardening
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #7 (env refs, unblocked by #6), #8, #11, #12, #14, #15, #17, #18, #21, #22, #23.
+**Available now:** #8, #11, #12, #14, #15, #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~, ~~#2~~, ~~#3~~, ~~#4~~, ~~#5~~, ~~#6~~.
+**Completed:** ~~#1~~ through ~~#7~~ — full 🔴 hotfix sprint closed.
 
 ---
 
