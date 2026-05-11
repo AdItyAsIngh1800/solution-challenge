@@ -107,3 +107,32 @@ GRANT USAGE ON SCHEMA public TO bias_archive;
 
 -- Nail it shut for everyone else.
 REVOKE UPDATE, DELETE, TRUNCATE ON audit_log FROM PUBLIC;
+
+-- Belt-and-braces immutability triggers. GRANT/REVOKE alone is insufficient
+-- because a Postgres table owner (or a superuser) bypasses all privilege
+-- checks. The BEFORE triggers below still fire for owners and superusers —
+-- the only escape is SESSION_REPLICATION_ROLE = replica or an explicit
+-- ALTER TABLE ... DISABLE TRIGGER ALL, neither of which the application
+-- runtime should ever issue. The DELETE trigger allows the bias_archive
+-- role through so cmd/audit-archive can still move >90d rows to Glacier.
+
+CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_log is append-only (current_user=%, op=%)',
+        current_user, TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
+CREATE TRIGGER audit_log_no_update
+    BEFORE UPDATE ON audit_log
+    FOR EACH ROW
+    EXECUTE FUNCTION audit_log_immutable();
+
+DROP TRIGGER IF EXISTS audit_log_no_delete ON audit_log;
+CREATE TRIGGER audit_log_no_delete
+    BEFORE DELETE ON audit_log
+    FOR EACH ROW
+    WHEN (current_user <> 'bias_archive')
+    EXECUTE FUNCTION audit_log_immutable();
