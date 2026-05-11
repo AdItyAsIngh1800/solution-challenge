@@ -97,9 +97,40 @@ PRD §8 fallback policy — the firewall never silently allows.
 
 ## Health endpoints
 
-- `GET /health` — liveness; always returns `200 {"status":"ok"}`.
-- `GET /ready` — readiness; pings Postgres and Redis, returns `503` if
-  either is unavailable.
+- `GET /health` — **liveness**; the process is up. Always `200 {"status":"ok"}`.
+  No downstream dependencies are checked, so a transient Postgres or Redis
+  blip never causes a pod restart.
+- `GET /ready` — **readiness**; the process is ready to serve traffic. Pings
+  Postgres and Redis with a 3-second timeout each. Returns `503` with a
+  `{"status":"degraded","checks":{…}}` body if either dependency is
+  unavailable, so the load balancer can pull the pod out of rotation without
+  killing the process.
+
+### Kubernetes probe wiring
+
+Copy-paste into a Deployment spec. The mapping is intentional: liveness must
+**not** depend on Postgres/Redis (a database outage shouldn't bounce every
+pod), but readiness **must**, so unhealthy pods stop receiving traffic.
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8080
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  failureThreshold: 3      # ~30s before restart
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: 8080
+  initialDelaySeconds: 2
+  periodSeconds: 5
+  failureThreshold: 2      # ~10s before pulling from LB
+```
+
+> **Common mistake:** swapping the two paths. If `livenessProbe` hits
+> `/ready`, every Redis hiccup will restart every pod simultaneously.
 
 ---
 
