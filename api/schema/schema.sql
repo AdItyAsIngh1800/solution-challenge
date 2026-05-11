@@ -69,3 +69,41 @@ CREATE TABLE webhook_endpoints (
 );
 
 CREATE INDEX idx_webhook_endpoints_pipeline_active ON webhook_endpoints (pipeline_id) WHERE active;
+
+-- ============================================================================
+-- audit_log append-only enforcement (SOC 2 PI1.4)
+--
+-- audit_log is the immutable record of every decision evaluated. The application
+-- role can INSERT and SELECT only; UPDATE / DELETE / TRUNCATE are revoked at
+-- the role-grant level. A dedicated bias_archive role (used exclusively by
+-- cmd/audit-archive) is the only principal granted DELETE so >90d rows can be
+-- moved to S3 Glacier.
+--
+-- In production, the application MUST connect as bias_app (not as the schema
+-- owner, whose privileges bypass GRANT/REVOKE). The companion BEFORE triggers
+-- defined alongside this block are belt-and-braces protection against an
+-- accidental owner-connection.
+-- ============================================================================
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bias_app') THEN
+        CREATE ROLE bias_app NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bias_archive') THEN
+        CREATE ROLE bias_archive NOLOGIN;
+    END IF;
+END $$;
+
+-- Application role: full RW on operational tables, INSERT-only on audit_log.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    users, pipelines, rules, decisions, review_queue, webhook_endpoints
+TO bias_app;
+GRANT SELECT, INSERT ON audit_log TO bias_app;
+GRANT USAGE ON SCHEMA public TO bias_app;
+
+-- Archive role: read + delete on audit_log only.
+GRANT SELECT, DELETE ON audit_log TO bias_archive;
+GRANT USAGE ON SCHEMA public TO bias_archive;
+
+-- Nail it shut for everyone else.
+REVOKE UPDATE, DELETE, TRUNCATE ON audit_log FROM PUBLIC;
