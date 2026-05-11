@@ -27,7 +27,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 | # | Task | Blocked by | Owner | Status |
 |---|---|---|---|---|
-| 8 | Add `httprate.Limit(1000, time.Second, …)` keyed on Clerk subject inside the protected route group; emit `429` with `Retry-After: 1`. | — | | |
+| 8 | Add `httprate.Limit(1000, time.Second, …)` keyed on Clerk subject inside the protected route group; emit `429` with `Retry-After: 1`. | — | | ✅ `66c97dc` |
 | 9 | Python + Node SDKs honour the `Retry-After` header on `429` and back off accordingly. Tests cover the header parse. | #8 | | |
 | 10 | k6 sub-scenario in `tests/load/evaluate.k6.js` that intentionally exceeds the cap and asserts `429` + `Retry-After`. | #8 | | |
 | 11 | Wrap `r.Body` with `http.MaxBytesReader(w, r.Body, 64<<10)` at the top of `EvaluateHandler`; map `http.MaxBytesError` → `413`. | — | | |
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #8, #11, #12, #14, #15, #17, #18, #21, #22, #23.
+**Available now:** #9, #10 (both unblocked by #8), #11, #12, #14, #15, #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#7~~ — full 🔴 hotfix sprint closed.
+**Completed:** ~~#1~~ through ~~#7~~ (🔴 hotfix sprint), ~~#8~~ (rate limiter).
 
 ---
 
