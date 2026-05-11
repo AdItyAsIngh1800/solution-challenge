@@ -18,7 +18,30 @@ import {
 } from "./models";
 
 const USER_AGENT = "bias-firewall-node/0.1.0";
-const RETRYABLE_STATUS = new Set([502, 503, 504]);
+
+// 429 is retryable but special: the server tells us how long to wait via
+// `Retry-After`. 502/503/504 use our own exponential backoff.
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+
+/**
+ * Parse a Retry-After header per RFC 7231 §7.1.3 — either an integer number
+ * of seconds, or an HTTP-date. Returns the delay in milliseconds, or `null`
+ * if absent or malformed. Clamped to [0, 60_000] so a misbehaving server
+ * can't park the SDK for longer than our own circuit-breaker window.
+ */
+function parseRetryAfter(headerValue: string | undefined): number | null {
+  if (!headerValue) return null;
+  const raw = headerValue.trim();
+  // Integer-seconds form.
+  const seconds = Number(raw);
+  if (!Number.isNaN(seconds)) {
+    return Math.max(0, Math.min(60_000, seconds * 1000));
+  }
+  // HTTP-date form. Date.parse handles RFC 1123 / RFC 850 / asctime.
+  const ts = Date.parse(raw);
+  if (Number.isNaN(ts)) return null;
+  return Math.max(0, Math.min(60_000, ts - Date.now()));
+}
 
 export interface BiasFirewallOptions extends CircuitBreakerOptions {
   apiKey: string;
@@ -89,6 +112,7 @@ export class BiasFirewall {
 
     let lastErr: BiasFirewallError | null = null;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      let serverRetryAfterMs: number | null = null;
       try {
         const resp = await this.http.post("/v1/evaluate", body, { headers });
         this.breaker.recordSuccess();
@@ -105,9 +129,17 @@ export class BiasFirewall {
           this.breaker.recordSuccess();
           throw mapped;
         }
+        // The server tells us the wait on 429 / Retry-After; honour it.
+        if (axios.isAxiosError(err) && err.response) {
+          const ra = err.response.headers["retry-after"]
+            ?? err.response.headers["Retry-After"];
+          serverRetryAfterMs = parseRetryAfter(
+            Array.isArray(ra) ? ra[0] : (ra as string | undefined),
+          );
+        }
         lastErr = mapped;
         if (attempt < this.maxRetries) {
-          await sleep(this.backoff(attempt));
+          await sleep(serverRetryAfterMs ?? this.backoff(attempt));
         }
       }
     }

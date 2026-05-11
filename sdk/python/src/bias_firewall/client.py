@@ -15,7 +15,40 @@ from .errors import ApiError, CircuitOpenError, EvaluationTimeout, TransportErro
 from .models import EvaluateRequest, EvaluateResponse, GroupStats, Verdict
 
 _USER_AGENT = "bias-firewall-python/0.1.0"
-_RETRYABLE_STATUS = {502, 503, 504}
+
+# 429 is retryable but special: the server tells us how long to wait via
+# `Retry-After`. 502/503/504 use our own exponential backoff.
+_RETRYABLE_STATUS = {429, 502, 503, 504}
+
+
+def _parse_retry_after(resp: httpx.Response) -> Optional[float]:
+    """Parse a Retry-After header.
+
+    RFC 7231 §7.1.3 allows either an integer number of seconds (e.g. ``"1"``)
+    or an HTTP-date (e.g. ``"Wed, 21 Oct 2026 07:28:00 GMT"``). Returns the
+    delay in seconds, or ``None`` if absent or malformed. The result is
+    clamped to ``[0, 60]`` so a misbehaving server can't park the SDK for
+    longer than our own circuit-breaker window.
+    """
+    raw = resp.headers.get("Retry-After")
+    if not raw:
+        return None
+    raw = raw.strip()
+    # Integer-seconds form.
+    try:
+        return min(60.0, max(0.0, float(raw)))
+    except ValueError:
+        pass
+    # HTTP-date form. parsedate_to_datetime returns a tz-aware datetime.
+    try:
+        from email.utils import parsedate_to_datetime
+        import datetime as _dt
+
+        dt = parsedate_to_datetime(raw)
+        delta = (dt - _dt.datetime.now(tz=dt.tzinfo)).total_seconds()
+        return min(60.0, max(0.0, delta))
+    except (TypeError, ValueError):
+        return None
 
 
 class _ClientBase:
@@ -128,6 +161,7 @@ class BiasFirewall(_ClientBase):
 
         last_exc: Optional[Exception] = None
         for attempt in range(self._max_retries + 1):
+            sleep_for: Optional[float] = None
             try:
                 resp = self._http.post("/v1/evaluate", json=body, headers=headers)
             except httpx.TimeoutException as e:
@@ -140,11 +174,13 @@ class BiasFirewall(_ClientBase):
                     return EvaluateResponse.model_validate(resp.json())
                 if resp.status_code in _RETRYABLE_STATUS:
                     last_exc = ApiError(resp.status_code, resp.text)
+                    # The server tells us the wait on 429; honour it.
+                    sleep_for = _parse_retry_after(resp)
                 else:
                     self._breaker.record_success()  # 4xx is a definitive answer
                     raise ApiError(resp.status_code, resp.text)
             if attempt < self._max_retries:
-                time.sleep(self._backoff(attempt))
+                time.sleep(sleep_for if sleep_for is not None else self._backoff(attempt))
 
         self._breaker.record_failure()
         fb = self._fallback()
@@ -200,6 +236,7 @@ class AsyncBiasFirewall(_ClientBase):
 
         last_exc: Optional[Exception] = None
         for attempt in range(self._max_retries + 1):
+            sleep_for: Optional[float] = None
             try:
                 resp = await self._http.post("/v1/evaluate", json=body, headers=headers)
             except httpx.TimeoutException as e:
@@ -212,11 +249,12 @@ class AsyncBiasFirewall(_ClientBase):
                     return EvaluateResponse.model_validate(resp.json())
                 if resp.status_code in _RETRYABLE_STATUS:
                     last_exc = ApiError(resp.status_code, resp.text)
+                    sleep_for = _parse_retry_after(resp)
                 else:
                     self._breaker.record_success()
                     raise ApiError(resp.status_code, resp.text)
             if attempt < self._max_retries:
-                await asyncio.sleep(self._backoff(attempt))
+                await asyncio.sleep(sleep_for if sleep_for is not None else self._backoff(attempt))
 
         self._breaker.record_failure()
         fb = self._fallback()
