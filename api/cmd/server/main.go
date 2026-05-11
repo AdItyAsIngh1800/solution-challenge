@@ -107,11 +107,12 @@ func main() {
 			w.Write([]byte(`{"message":"pong"}`)) //nolint:errcheck
 		})
 
-		// Protected routes
+		// Protected routes. Order matters: auth must run first so the rate
+		// limiter can key on the Clerk subject.
 		r.Group(func(r chi.Router) {
-			// Require authentication
 			r.Use(middleware.AuthMiddleware(logger, cfg.Clerk.SecretKey))
-			
+			r.Use(middleware.RateLimit(logger, 1000, time.Second, 1))
+
 			r.Post("/evaluate", evaluateHandler.Evaluate)
 		})
 	})
