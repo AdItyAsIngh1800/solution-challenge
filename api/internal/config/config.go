@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"time"
@@ -61,7 +62,10 @@ func Load() (*Config, error) {
 			URL: requireEnv("REDIS_URL"),
 		},
 		Clerk: ClerkConfig{
-			SecretKey:    requireEnv("CLERK_SECRET"),
+			// CLERK_SECRET_KEY is the canonical name (matches Clerk's own SDK
+			// convention and the dashboard env). CLERK_SECRET is honoured
+			// during the migration window with a deprecation warning.
+			SecretKey:    requireEither("CLERK_SECRET_KEY", "CLERK_SECRET"),
 			PublicKeyPEM: getEnv("CLERK_PUBLIC_KEY", ""),
 		},
 		Firewall: FirewallConfig{
@@ -80,6 +84,20 @@ func requireEnv(key string) string {
 		panic(fmt.Sprintf("required environment variable %q is not set", key))
 	}
 	return v
+}
+
+// requireEither returns the value of primary if set, otherwise legacy with a
+// deprecation warning, otherwise panics naming primary. Used for env-var
+// renames so an in-flight deploy can roll over without a hard cutover.
+func requireEither(primary, legacy string) string {
+	if v := os.Getenv(primary); v != "" {
+		return v
+	}
+	if v := os.Getenv(legacy); v != "" {
+		log.Printf("WARN: env var %q is deprecated; use %q instead", legacy, primary)
+		return v
+	}
+	panic(fmt.Sprintf("required environment variable %q is not set", primary))
 }
 
 func getEnv(key, fallback string) string {
