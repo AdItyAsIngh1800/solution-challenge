@@ -91,7 +91,11 @@ resource "aws_ecs_task_definition" "api" {
     secrets = [
       { name = "DATABASE_URL", valueFrom = "arn:aws:secretsmanager:${var.region}:*:secret:bias-firewall/${var.environment}/db-url" },
       { name = "REDIS_URL",    valueFrom = "arn:aws:secretsmanager:${var.region}:*:secret:bias-firewall/${var.environment}/redis-url" },
-      { name = "CLERK_SECRET", valueFrom = "arn:aws:secretsmanager:${var.region}:*:secret:bias-firewall/${var.environment}/clerk-secret" }
+      # Env var name matches Clerk's SDK convention (CLERK_SECRET_KEY). The
+      # Secrets Manager *secret* still ends with /clerk-secret to avoid a
+      # cross-region rotation; a follow-up commit can rename the secret once
+      # both deploys are off the legacy CLERK_SECRET name.
+      { name = "CLERK_SECRET_KEY", valueFrom = "arn:aws:secretsmanager:${var.region}:*:secret:bias-firewall/${var.environment}/clerk-secret" }
     ]
     logConfiguration = {
       logDriver = "awslogs"
