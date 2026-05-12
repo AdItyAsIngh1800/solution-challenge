@@ -72,3 +72,22 @@ RETURNING *;
 -- name: ListActiveWebhooksForPipeline :many
 SELECT * FROM webhook_endpoints
 WHERE pipeline_id = $1 AND active = TRUE;
+
+-- name: CreateOverflow :one
+-- Synchronous fallback when the in-memory persister channel is full.
+INSERT INTO persister_overflow (payload)
+VALUES ($1)
+RETURNING *;
+
+-- name: ClaimOverflowBatch :many
+-- FIFO replay claim used by cmd/persister-drain. The drained rows are
+-- DELETE'd by their ids only after a successful replay through the
+-- normal persister pipeline, so a mid-run crash leaves them reclaimable.
+SELECT * FROM persister_overflow
+ORDER BY attempted_at
+FOR UPDATE SKIP LOCKED
+LIMIT $1;
+
+-- name: DeleteOverflow :exec
+DELETE FROM persister_overflow
+WHERE id = ANY(@ids::uuid[]);

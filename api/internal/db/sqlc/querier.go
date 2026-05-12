@@ -11,12 +11,19 @@ import (
 )
 
 type Querier interface {
+	// FIFO replay claim used by cmd/persister-drain. The drained rows are
+	// DELETE'd by their ids only after a successful replay through the
+	// normal persister pipeline, so a mid-run crash leaves them reclaimable.
+	ClaimOverflowBatch(ctx context.Context, limit int32) ([]PersisterOverflow, error)
 	ClaimReviewItem(ctx context.Context, claimedBy pgtype.Text) (ReviewQueue, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLog, error)
 	CreateDecision(ctx context.Context, arg CreateDecisionParams) (Decision, error)
+	// Synchronous fallback when the in-memory persister channel is full.
+	CreateOverflow(ctx context.Context, payload []byte) (PersisterOverflow, error)
 	CreatePipeline(ctx context.Context, arg CreatePipelineParams) (Pipeline, error)
 	CreateRule(ctx context.Context, arg CreateRuleParams) (Rule, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteOverflow(ctx context.Context, ids []pgtype.UUID) error
 	EnqueueReview(ctx context.Context, arg EnqueueReviewParams) (ReviewQueue, error)
 	GetPipeline(ctx context.Context, id pgtype.UUID) (Pipeline, error)
 	GetUserByClerkID(ctx context.Context, clerkID string) (User, error)

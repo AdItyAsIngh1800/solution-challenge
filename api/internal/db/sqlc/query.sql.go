@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimOverflowBatch = `-- name: ClaimOverflowBatch :many
+SELECT id, payload, attempted_at FROM persister_overflow
+ORDER BY attempted_at
+FOR UPDATE SKIP LOCKED
+LIMIT $1
+`
+
+// FIFO replay claim used by cmd/persister-drain. The drained rows are
+// DELETE'd by their ids only after a successful replay through the
+// normal persister pipeline, so a mid-run crash leaves them reclaimable.
+func (q *Queries) ClaimOverflowBatch(ctx context.Context, limit int32) ([]PersisterOverflow, error) {
+	rows, err := q.db.Query(ctx, claimOverflowBatch, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PersisterOverflow
+	for rows.Next() {
+		var i PersisterOverflow
+		if err := rows.Scan(&i.ID, &i.Payload, &i.AttemptedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimReviewItem = `-- name: ClaimReviewItem :one
 UPDATE review_queue
 SET status = 'CLAIMED',
@@ -89,6 +119,20 @@ func (q *Queries) CreateDecision(ctx context.Context, arg CreateDecisionParams) 
 		&i.Metadata,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const createOverflow = `-- name: CreateOverflow :one
+INSERT INTO persister_overflow (payload)
+VALUES ($1)
+RETURNING id, payload, attempted_at
+`
+
+// Synchronous fallback when the in-memory persister channel is full.
+func (q *Queries) CreateOverflow(ctx context.Context, payload []byte) (PersisterOverflow, error) {
+	row := q.db.QueryRow(ctx, createOverflow, payload)
+	var i PersisterOverflow
+	err := row.Scan(&i.ID, &i.Payload, &i.AttemptedAt)
 	return i, err
 }
 
@@ -181,6 +225,16 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteOverflow = `-- name: DeleteOverflow :exec
+DELETE FROM persister_overflow
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteOverflow(ctx context.Context, ids []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteOverflow, ids)
+	return err
 }
 
 const enqueueReview = `-- name: EnqueueReview :one

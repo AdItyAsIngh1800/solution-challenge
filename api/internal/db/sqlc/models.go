@@ -23,6 +23,12 @@ type Decision struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type PersisterOverflow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Payload     []byte             `json:"payload"`
+	AttemptedAt pgtype.Timestamptz `json:"attempted_at"`
+}
+
 type Pipeline struct {
 	ID          pgtype.UUID        `json:"id"`
 	UserID      pgtype.UUID        `json:"user_id"`

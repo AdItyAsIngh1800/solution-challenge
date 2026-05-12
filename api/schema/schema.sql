@@ -70,6 +70,24 @@ CREATE TABLE webhook_endpoints (
 
 CREATE INDEX idx_webhook_endpoints_pipeline_active ON webhook_endpoints (pipeline_id) WHERE active;
 
+-- persister_overflow is the durable fallback for EvaluationEvents that
+-- couldn't be enqueued onto the in-memory async channel (channel full).
+-- A SOC 2 PI1.4 hedge: under sustained back-pressure the application
+-- writes the event here synchronously (5ms ctx budget) before counting
+-- it as dropped. cmd/persister-drain claims rows from this table and
+-- replays them through the normal persister pipeline.
+--
+-- payload holds the JSON-encoded EvaluationEvent verbatim; the drain
+-- job decodes it back into the same struct the request handler emits.
+CREATE TABLE persister_overflow (
+    id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    payload      JSONB       NOT NULL,
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Indexed on attempted_at for FIFO replay order during drain.
+CREATE INDEX idx_persister_overflow_attempted_at ON persister_overflow (attempted_at);
+
 -- ============================================================================
 -- audit_log append-only enforcement (SOC 2 PI1.4)
 --
