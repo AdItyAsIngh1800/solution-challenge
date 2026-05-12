@@ -8,11 +8,18 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
 
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db/sqlc"
 )
+
+// meterName scopes the OTel meter for this package; matches the import path
+// convention used elsewhere in the codebase (engine.tracerName etc.).
+const meterName = "github.com/AdItyAsIngh1800/solution-challenge/api/internal/async"
 
 // Notifier is the cross-cutting interface used by the persister to notify
 // external systems (SNS, webhooks). Both implementations live in their own
@@ -36,16 +43,22 @@ type ReviewNotification struct {
 // which is fire-and-forget; a single worker goroutine consumes the channel
 // and performs the DB writes (decision row, audit log, review queue).
 type Persister struct {
-	logger     *zap.Logger
-	pool       *db.Pool
-	queries    *sqlc.Queries
-	webhooks   *WebhookDeliverer // optional
-	notifier   Notifier          // optional
+	logger   *zap.Logger
+	pool     *db.Pool
+	queries  *sqlc.Queries
+	webhooks *WebhookDeliverer // optional
+	notifier Notifier          // optional
 
-	queue   chan EvaluationEvent
-	wg      sync.WaitGroup
-	closed  chan struct{}
-	dropped uint64
+	queue  chan EvaluationEvent
+	wg     sync.WaitGroup
+	closed chan struct{}
+
+	// droppedTotal increments whenever Submit can't enqueue an event (channel
+	// full). Exposed as bias_firewall.persister.dropped_total with a verdict
+	// attribute so alerts can scope to BLOCK-loss specifically. A zero value
+	// is safe to call (otel.Meter returns a no-op when no provider is set,
+	// which is what tests and OTEL_DISABLED=true rely on).
+	droppedTotal metric.Int64Counter
 }
 
 type PersisterOptions struct {
@@ -58,25 +71,58 @@ func NewPersister(logger *zap.Logger, pool *db.Pool, opts PersisterOptions) *Per
 	if opts.BufferSize <= 0 {
 		opts.BufferSize = 4096
 	}
-	return &Persister{
-		logger:   logger,
-		pool:     pool,
-		queries:  sqlc.New(pool.Pool),
-		webhooks: opts.Webhooks,
-		notifier: opts.Notifier,
-		queue:    make(chan EvaluationEvent, opts.BufferSize),
-		closed:   make(chan struct{}),
+	meter := otel.Meter(meterName)
+	droppedTotal, err := meter.Int64Counter(
+		"bias_firewall.persister.dropped_total",
+		metric.WithDescription("EvaluationEvents dropped because the persister queue was full"),
+		metric.WithUnit("{event}"),
+	)
+	if err != nil {
+		// metric init only fails for invalid names; we control the name above.
+		// Log and fall back to the otel no-op counter so the request path is
+		// never blocked by a telemetry bug.
+		logger.Error("failed to register persister dropped_total counter; falling back to no-op", zap.Error(err))
+		droppedTotal, _ = noopCounter()
 	}
+	p := &Persister{
+		logger:       logger,
+		pool:         pool,
+		webhooks:     opts.Webhooks,
+		notifier:     opts.Notifier,
+		queue:        make(chan EvaluationEvent, opts.BufferSize),
+		closed:       make(chan struct{}),
+		droppedTotal: droppedTotal,
+	}
+	// queries is only touched by the worker goroutine in persist(). The Submit
+	// drop path doesn't need it, so a nil pool is tolerated (used by metric/
+	// concurrency unit tests that exercise Submit without standing up a DB).
+	if pool != nil {
+		p.queries = sqlc.New(pool.Pool)
+	}
+	return p
+}
+
+// noopCounter is a defensive fallback for the (impossible-in-practice) case
+// where meter.Int64Counter rejects our name — we never want a metric error
+// to crash the request path.
+func noopCounter() (metric.Int64Counter, error) {
+	return otel.Meter("noop").Int64Counter("noop")
 }
 
 // Submit drops the event onto the async channel. Returns false if the queue
 // is full — the request path treats this as best-effort and never blocks.
+//
+// On overflow the counter bias_firewall.persister.dropped_total is
+// incremented with verdict=<ALLOW|BLOCK|REVIEW> so dashboards can alert
+// specifically on BLOCK-loss (the SOC 2 PI1.4-critical bucket).
 func (p *Persister) Submit(event EvaluationEvent) bool {
 	select {
 	case p.queue <- event:
 		return true
 	default:
-		p.dropped++
+		p.droppedTotal.Add(context.Background(), 1,
+			metric.WithAttributes(attribute.String("verdict", event.Verdict)),
+		)
 		p.logger.Warn("audit queue full, dropping event",
 			zap.String("verdict", event.Verdict),
 			zap.String("pipeline_id", event.PipelineID),
