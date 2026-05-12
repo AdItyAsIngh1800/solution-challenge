@@ -1,0 +1,45 @@
+# Docker build context exclusions for api/Dockerfile.
+#
+# Trim the COPY . . step so the builder only pulls in what's needed to
+# compile cmd/server. Smaller context = faster builds, less risk of
+# accidentally shipping local dev artifacts into the image.
+
+# ---- VCS, OS, editor cruft ----------------------------------------------
+.git
+.gitignore
+.gitattributes
+.DS_Store
+.idea
+.vscode
+
+# ---- Local Go build outputs ----------------------------------------------
+# Stray binaries from `go build` runs that happen to land in api/. The
+# Dockerfile produces the binary inside the builder stage, never from a
+# host-built artifact.
+bias-firewall-api
+audit-archive
+*.exe
+*.test
+*.out
+
+# ---- Documentation ------------------------------------------------------
+# Markdown shouldn't ride along into the runtime image — distroless can't
+# render it and Trivy false-positives on doc URLs.
+*.md
+PERF.md
+
+# ---- Tests --------------------------------------------------------------
+# Tests are run in CI, not inside the production image. The Dockerfile
+# only compiles cmd/server.
+**/*_test.go
+**/testdata/
+
+# ---- Local agent / tooling artifacts ------------------------------------
+.agents/
+skills-lock.json
+graphify-out/
+
+# ---- Misc ---------------------------------------------------------------
+*.log
+Dockerfile
+.dockerignore

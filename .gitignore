@@ -83,7 +83,7 @@ tmp/
 temp/
 
 # ── Docker ────────────────────────────────────────────────────────────────────
-.dockerignore
+# (.dockerignore IS a versioned build-config file — do not ignore it.)
 
 graphify-out/
 .claude/
