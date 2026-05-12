@@ -65,7 +65,10 @@ func main() {
 	r.Use(otelchi.Middleware("bias-firewall-api", otelchi.WithChiRoutes(r)))
 	r.Use(zapMiddleware(logger))
 	r.Use(chimiddleware.Recoverer)
-	r.Use(chimiddleware.Timeout(55 * time.Millisecond))
+	// NOTE: the SLA-bound 55ms Timeout middleware is scoped to /v1 below.
+	// Applying it globally would preempt the deep /ready probe (which has
+	// its own 3s context timeout) under DB stress, driving false-positive
+	// pod restarts.
 
 	health := handler.NewHealthHandler(pgPool, redisClient)
 	// /health = liveness (shallow, always 200); /ready = readiness (deep, 503 on dep failure).
@@ -102,6 +105,11 @@ func main() {
 	evaluateHandler := handler.NewEvaluateHandler(logger, pgPool, redisClient, ruleCache, persister)
 	
 	r.Route("/v1", func(r chi.Router) {
+		// PRD §7 SLA budget. Scoped to /v1 (not the global chain) so the
+		// readiness probe — which makes its own 3s Postgres/Redis pings —
+		// isn't preempted under DB stress.
+		r.Use(chimiddleware.Timeout(55 * time.Millisecond))
+
 		r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"message":"pong"}`)) //nolint:errcheck
