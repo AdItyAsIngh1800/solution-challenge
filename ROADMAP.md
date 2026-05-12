@@ -42,7 +42,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | 15 | In `internal/async/persister.go` normalise zero-length and literal `"null"` MetricResults bytes to `[]`. | — | | ✅ `a213577` |
 | 16 | Unit test: submit an `EvaluationEvent` with empty MetricResults; assert `audit_log.details = '[]'::jsonb`. | #15 | | ✅ `206a685` |
 | 17 | Replace `Persister.dropped uint64` with an OTel counter `bias_firewall.persister.dropped_total` with a `verdict` attribute. | — | | ✅ `b76d8d9` |
-| 18 | Add `persister_overflow (id, payload jsonb, attempted_at)` to `schema.sql`; `CreateOverflow` / `ClaimOverflowBatch` / `DeleteOverflow` queries in `query.sql`; run `sqlc generate`. | — | | |
+| 18 | Add `persister_overflow (id, payload jsonb, attempted_at)` to `schema.sql`; `CreateOverflow` / `ClaimOverflowBatch` / `DeleteOverflow` queries in `query.sql`; run `sqlc generate`. | — | | ✅ `d874e2c` |
 | 19 | When the persister channel is full, write the event to `persister_overflow` synchronously (5ms ctx timeout) before counting it as dropped. | #17, #18 | | |
 | 20 | New Go binary `cmd/persister-drain` that hourly claims `persister_overflow` rows and replays them through the normal persister pipeline. | #18 | | |
 
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #18, #21, #22, #23. (#19 still blocked by #18; #20 blocked by #18.)
+**Available now:** #19 (sync overflow fallback, unblocked by #17+#18), #20 (drain job, unblocked by #18), #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#17~~ — 🔴 hotfix + 🟠 security + reliability layer (timeout scoping, audit-details normalisation, drop-counter metric).
+**Completed:** ~~#1~~ through ~~#18~~ — 🔴 hotfix + 🟠 security + reliability foundations (timeout scoping, audit-details normalisation, drop-counter metric, overflow schema).
 
 ---
 
