@@ -1,6 +1,7 @@
 package async
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -138,13 +139,9 @@ func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
 		return fmt.Errorf("create decision: %w", err)
 	}
 
-	auditDetails := ev.MetricResults
-	if len(auditDetails) == 0 {
-		auditDetails = []byte("{}")
-	}
 	if _, err := p.queries.CreateAuditLog(ctx, sqlc.CreateAuditLogParams{
 		DecisionID: decision.ID,
-		Details:    auditDetails,
+		Details:    normaliseAuditDetails(ev.MetricResults),
 	}); err != nil {
 		return fmt.Errorf("create audit_log: %w", err)
 	}
@@ -181,6 +178,31 @@ func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
 	}
 
 	return nil
+}
+
+// normaliseAuditDetails coerces the JSON-encoded MetricResults bytes into a
+// shape that's safe to store as audit_log.details JSONB and read back as an
+// array by downstream consumers (dashboard CSV export, audit_log → S3
+// archive). Two cases need rewriting:
+//
+//	nil / empty   → "[]"   (the handler may marshal an empty MetricResults
+//	                       slice when the engine returned VerdictAllow;
+//	                       this would otherwise be written as nothing, which
+//	                       pgx encodes as SQL NULL on a non-null column)
+//	literal "null" → "[]"  (json.Marshal of a nil slice yields the four bytes
+//	                       'null'; storing JSON null breaks details->'…'
+//	                       accessors and downstream CSV export)
+//
+// Anything else is assumed to be a valid JSON array of MetricResult and
+// passed through unchanged.
+func normaliseAuditDetails(raw []byte) []byte {
+	if len(raw) == 0 {
+		return []byte("[]")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return []byte("[]")
+	}
+	return raw
 }
 
 func parseUUID(s string) (pgtype.UUID, error) {
