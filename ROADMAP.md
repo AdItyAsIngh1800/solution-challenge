@@ -44,7 +44,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | 17 | Replace `Persister.dropped uint64` with an OTel counter `bias_firewall.persister.dropped_total` with a `verdict` attribute. | — | | ✅ `b76d8d9` |
 | 18 | Add `persister_overflow (id, payload jsonb, attempted_at)` to `schema.sql`; `CreateOverflow` / `ClaimOverflowBatch` / `DeleteOverflow` queries in `query.sql`; run `sqlc generate`. | — | | ✅ `d874e2c` |
 | 19 | When the persister channel is full, write the event to `persister_overflow` synchronously (5ms ctx timeout) before counting it as dropped. | #17, #18 | | ✅ `b924831` |
-| 20 | New Go binary `cmd/persister-drain` that hourly claims `persister_overflow` rows and replays them through the normal persister pipeline. | #18 | | |
+| 20 | New Go binary `cmd/persister-drain` that hourly claims `persister_overflow` rows and replays them through the normal persister pipeline. | #18 | | ✅ `44b651a` |
 
 ## 🟢 Cleanup
 
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #20 (drain job, unblocked by #18), #21, #22, #23.
+**Available now:** #21, #22, #23 — only 🟢 cleanup left.
 
-**Completed:** ~~#1~~ through ~~#19~~ — 🔴 hotfix + 🟠 security + audit durability is now end-to-end (channel → overflow table → drain queued).
+**Completed:** ~~#1~~ through ~~#20~~ — 🔴 hotfix + 🟠 security + 🟡 reliability sprint closed. Audit durability is end-to-end: channel → overflow table → drain replay.
 
 ---
 
