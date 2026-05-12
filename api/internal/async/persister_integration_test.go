@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.uber.org/zap"
 
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/config"
@@ -174,7 +176,7 @@ func truncateRows(t *testing.T, ctx context.Context, pool *db.Pool) {
 		_, _ = pool.Pool.Exec(ctx, "ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_delete")
 		_, _ = pool.Pool.Exec(ctx, "ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_update")
 	}()
-	for _, table := range []string{"audit_log", "review_queue", "decisions"} {
+	for _, table := range []string{"audit_log", "review_queue", "decisions", "persister_overflow"} {
 		if _, err := pool.Pool.Exec(ctx, "DELETE FROM "+table); err != nil {
 			t.Fatalf("truncate %s: %v", table, err)
 		}
@@ -195,4 +197,143 @@ func assertJSONShape(t *testing.T, got, want string) {
 	if string(gotN) != string(wantN) {
 		t.Fatalf("audit_log.details mismatch\n got: %s\nwant: %s", gotN, wantN)
 	}
+}
+
+// Channel full + healthy DB → Submit writes to persister_overflow, returns
+// true (durable), increments overflowed_total. dropped_total stays quiet
+// because the event was NOT lost — drain will replay it.
+func TestPersister_OverflowFallback_WritesToTableAndReportsOverflowed(t *testing.T) {
+	dbURL := os.Getenv("BF_PERSISTER_TEST_DB")
+	if dbURL == "" {
+		t.Skip("set BF_PERSISTER_TEST_DB to enable persister integration tests")
+	}
+
+	ctx := context.Background()
+	pool, cleanup := setupTestPool(t, ctx, dbURL)
+	defer cleanup()
+	reader := installManualMeter(t)
+
+	// Buffer 1 + worker never started → after the first Submit, the channel
+	// is wedged and every subsequent Submit must hit the overflow path.
+	p := NewPersister(zap.NewNop(), pool, PersisterOptions{BufferSize: 1})
+
+	events := []EvaluationEvent{
+		{PipelineID: "11111111-1111-1111-1111-111111111111", Verdict: "BLOCK", Decision: "reject"},
+		{PipelineID: "11111111-1111-1111-1111-111111111111", Verdict: "BLOCK", Decision: "reject"},
+		{PipelineID: "11111111-1111-1111-1111-111111111111", Verdict: "REVIEW", Decision: "approve"},
+		{PipelineID: "11111111-1111-1111-1111-111111111111", Verdict: "BLOCK", Decision: "reject"},
+	}
+	for i, ev := range events {
+		if !p.Submit(ev) {
+			t.Fatalf("Submit %d returned false — overflow fallback should have caught it", i)
+		}
+	}
+
+	// 4 events submitted; the channel held 1; 3 must have landed in
+	// persister_overflow.
+	var rowCount int
+	if err := pool.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM persister_overflow`).Scan(&rowCount); err != nil {
+		t.Fatalf("count overflow rows: %v", err)
+	}
+	if rowCount != 3 {
+		t.Fatalf("expected 3 overflow rows, got %d", rowCount)
+	}
+
+	// The payload column must be a faithful JSON encoding of the original
+	// EvaluationEvent so cmd/persister-drain can round-trip without
+	// information loss.
+	rows, err := pool.Pool.Query(ctx,
+		`SELECT payload FROM persister_overflow ORDER BY attempted_at`)
+	if err != nil {
+		t.Fatalf("read overflow rows: %v", err)
+	}
+	defer rows.Close()
+	idx := 1 // events[1] onward were overflowed
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan payload: %v", err)
+		}
+		var decoded EvaluationEvent
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("payload round-trip failed: %v (raw=%s)", err, raw)
+		}
+		if decoded.Verdict != events[idx].Verdict || decoded.PipelineID != events[idx].PipelineID {
+			t.Fatalf("overflow row %d does not match submitted event:\n got: %+v\nwant: %+v",
+				idx, decoded, events[idx])
+		}
+		idx++
+	}
+
+	// Per-verdict counters: 2 BLOCK + 1 REVIEW were overflowed; 0 dropped.
+	gotOverflow := readCounterByVerdict(t, reader, "bias_firewall.persister.overflowed_total")
+	if gotOverflow["BLOCK"] != 2 || gotOverflow["REVIEW"] != 1 {
+		t.Fatalf("overflowed_total mismatch: got %v, want BLOCK=2 REVIEW=1", gotOverflow)
+	}
+	gotDropped := readCounterByVerdict(t, reader, "bias_firewall.persister.dropped_total")
+	if len(gotDropped) != 0 {
+		t.Fatalf("dropped_total should be quiet when overflow succeeds; got %v", gotDropped)
+	}
+}
+
+// Channel full + the overflow write itself fails (pool closed, simulating a
+// degraded DB) → Submit returns false, dropped_total fires.
+func TestPersister_OverflowFallback_FailedWriteCountsAsDropped(t *testing.T) {
+	dbURL := os.Getenv("BF_PERSISTER_TEST_DB")
+	if dbURL == "" {
+		t.Skip("set BF_PERSISTER_TEST_DB to enable persister integration tests")
+	}
+
+	ctx := context.Background()
+	pool, cleanup := setupTestPool(t, ctx, dbURL)
+	reader := installManualMeter(t)
+
+	p := NewPersister(zap.NewNop(), pool, PersisterOptions{BufferSize: 1})
+	// Burn the channel slot.
+	if !p.Submit(EvaluationEvent{Verdict: "BLOCK"}) {
+		t.Fatal("first Submit must succeed")
+	}
+	// Close the pool — subsequent CreateOverflow calls error out.
+	cleanup()
+
+	// This event has nowhere to go: channel full, DB closed.
+	if p.Submit(EvaluationEvent{Verdict: "BLOCK"}) {
+		t.Fatal("expected Submit to return false when both paths fail")
+	}
+
+	gotDropped := readCounterByVerdict(t, reader, "bias_firewall.persister.dropped_total")
+	if gotDropped["BLOCK"] != 1 {
+		t.Fatalf("dropped_total: got %v, want BLOCK=1", gotDropped)
+	}
+}
+
+// readCounterByVerdict generalises readDroppedByVerdict (in the metric unit
+// test file) to any persister counter name, so both buckets can be asserted
+// on the same reader.
+func readCounterByVerdict(t *testing.T, reader interface {
+	Collect(context.Context, *metricdata.ResourceMetrics) error
+}, metricName string) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	totals := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != metricName {
+				continue
+			}
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok {
+				t.Fatalf("expected Sum[int64] for %s, got %T", metricName, m.Data)
+			}
+			for _, dp := range sum.DataPoints {
+				v, _ := dp.Attributes.Value(attribute.Key("verdict"))
+				totals[v.AsString()] += dp.Value
+			}
+		}
+	}
+	return totals
 }

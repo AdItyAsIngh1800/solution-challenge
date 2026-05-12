@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"go.opentelemetry.io/otel"
@@ -16,6 +17,10 @@ import (
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db"
 	"github.com/AdItyAsIngh1800/solution-challenge/api/internal/db/sqlc"
 )
+
+// defaultOverflowWriteTimeout caps the durable-fallback INSERT in Submit so
+// a degraded Postgres can't drag the < 50ms SLA hot path along with it.
+const defaultOverflowWriteTimeout = 5 * time.Millisecond
 
 // meterName scopes the OTel meter for this package; matches the import path
 // convention used elsewhere in the codebase (engine.tracerName etc.).
@@ -53,12 +58,26 @@ type Persister struct {
 	wg     sync.WaitGroup
 	closed chan struct{}
 
-	// droppedTotal increments whenever Submit can't enqueue an event (channel
-	// full). Exposed as bias_firewall.persister.dropped_total with a verdict
-	// attribute so alerts can scope to BLOCK-loss specifically. A zero value
-	// is safe to call (otel.Meter returns a no-op when no provider is set,
-	// which is what tests and OTEL_DISABLED=true rely on).
-	droppedTotal metric.Int64Counter
+	// droppedTotal increments whenever Submit could neither enqueue the event
+	// nor persist it to the persister_overflow table — i.e. real audit loss.
+	// Exposed as bias_firewall.persister.dropped_total with a verdict
+	// attribute so alerts can scope to BLOCK-loss specifically. SOC 2 PI1.4
+	// rate alert lives on this.
+	//
+	// overflowedTotal increments when the in-memory channel was full but the
+	// synchronous fallback INSERT into persister_overflow succeeded. The
+	// event is durable and will be replayed by cmd/persister-drain — NOT a
+	// loss. Tracked separately so dashboards can distinguish "system is
+	// shedding to the overflow table" (operational signal) from "events are
+	// being lost" (page).
+	droppedTotal    metric.Int64Counter
+	overflowedTotal metric.Int64Counter
+
+	// overflowWriteTimeout caps the synchronous fallback INSERT on Submit's
+	// back-pressure path. 5ms leaves comfortable headroom under the 55ms
+	// /v1/evaluate SLA so a degraded Postgres can't drag the hot path along
+	// with it.
+	overflowWriteTimeout time.Duration
 }
 
 type PersisterOptions struct {
@@ -74,7 +93,7 @@ func NewPersister(logger *zap.Logger, pool *db.Pool, opts PersisterOptions) *Per
 	meter := otel.Meter(meterName)
 	droppedTotal, err := meter.Int64Counter(
 		"bias_firewall.persister.dropped_total",
-		metric.WithDescription("EvaluationEvents dropped because the persister queue was full"),
+		metric.WithDescription("EvaluationEvents lost because neither the in-memory queue nor the persister_overflow fallback accepted the event"),
 		metric.WithUnit("{event}"),
 	)
 	if err != nil {
@@ -84,14 +103,25 @@ func NewPersister(logger *zap.Logger, pool *db.Pool, opts PersisterOptions) *Per
 		logger.Error("failed to register persister dropped_total counter; falling back to no-op", zap.Error(err))
 		droppedTotal, _ = noopCounter()
 	}
+	overflowedTotal, err := meter.Int64Counter(
+		"bias_firewall.persister.overflowed_total",
+		metric.WithDescription("EvaluationEvents that took the synchronous persister_overflow fallback (durable, replayed by cmd/persister-drain)"),
+		metric.WithUnit("{event}"),
+	)
+	if err != nil {
+		logger.Error("failed to register persister overflowed_total counter; falling back to no-op", zap.Error(err))
+		overflowedTotal, _ = noopCounter()
+	}
 	p := &Persister{
-		logger:       logger,
-		pool:         pool,
-		webhooks:     opts.Webhooks,
-		notifier:     opts.Notifier,
-		queue:        make(chan EvaluationEvent, opts.BufferSize),
-		closed:       make(chan struct{}),
-		droppedTotal: droppedTotal,
+		logger:               logger,
+		pool:                 pool,
+		webhooks:             opts.Webhooks,
+		notifier:             opts.Notifier,
+		queue:                make(chan EvaluationEvent, opts.BufferSize),
+		closed:               make(chan struct{}),
+		droppedTotal:         droppedTotal,
+		overflowedTotal:      overflowedTotal,
+		overflowWriteTimeout: defaultOverflowWriteTimeout,
 	}
 	// queries is only touched by the worker goroutine in persist(). The Submit
 	// drop path doesn't need it, so a nil pool is tolerated (used by metric/
@@ -109,26 +139,70 @@ func noopCounter() (metric.Int64Counter, error) {
 	return otel.Meter("noop").Int64Counter("noop")
 }
 
-// Submit drops the event onto the async channel. Returns false if the queue
-// is full — the request path treats this as best-effort and never blocks.
+// Submit hands an EvaluationEvent off to the async pipeline. Two-tier
+// best-effort:
 //
-// On overflow the counter bias_firewall.persister.dropped_total is
-// incremented with verdict=<ALLOW|BLOCK|REVIEW> so dashboards can alert
-// specifically on BLOCK-loss (the SOC 2 PI1.4-critical bucket).
+//  1. Channel enqueue (the fast path; zero I/O, sub-microsecond).
+//  2. Synchronous INSERT into persister_overflow under a 5ms context.
+//     cmd/persister-drain replays these rows back through the normal
+//     persister pipeline; the audit row lands eventually.
+//  3. Only when both the channel AND the overflow write fail is the event
+//     counted as dropped — i.e. real loss.
+//
+// Returns true when the event is durably accepted (enqueued OR overflowed),
+// false only when both fallbacks failed. Callers don't need to distinguish
+// the two success cases — that's what the metrics are for:
+//
+//	bias_firewall.persister.overflowed_total {verdict}  — operational warn
+//	bias_firewall.persister.dropped_total    {verdict}  — page (SOC 2 PI1.4)
 func (p *Persister) Submit(event EvaluationEvent) bool {
 	select {
 	case p.queue <- event:
 		return true
 	default:
-		p.droppedTotal.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("verdict", event.Verdict)),
-		)
-		p.logger.Warn("audit queue full, dropping event",
-			zap.String("verdict", event.Verdict),
-			zap.String("pipeline_id", event.PipelineID),
-		)
+	}
+
+	// Channel full — try the durable fallback.
+	if p.queries != nil {
+		if ok := p.writeOverflow(event); ok {
+			p.overflowedTotal.Add(context.Background(), 1,
+				metric.WithAttributes(attribute.String("verdict", event.Verdict)),
+			)
+			p.logger.Warn("audit queue full, fell back to persister_overflow",
+				zap.String("verdict", event.Verdict),
+				zap.String("pipeline_id", event.PipelineID),
+			)
+			return true
+		}
+	}
+
+	// Both paths failed — real loss.
+	p.droppedTotal.Add(context.Background(), 1,
+		metric.WithAttributes(attribute.String("verdict", event.Verdict)),
+	)
+	p.logger.Error("audit event lost (queue full + overflow write failed)",
+		zap.String("verdict", event.Verdict),
+		zap.String("pipeline_id", event.PipelineID),
+	)
+	return false
+}
+
+// writeOverflow attempts a synchronous INSERT into persister_overflow under
+// the configured 5ms timeout. Marshals the event to JSON (matches the shape
+// the worker decodes inside persist() so a drain replay is byte-equivalent).
+func (p *Persister) writeOverflow(event EvaluationEvent) bool {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		p.logger.Error("overflow marshal failed", zap.Error(err))
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), p.overflowWriteTimeout)
+	defer cancel()
+	if _, err := p.queries.CreateOverflow(ctx, payload); err != nil {
+		p.logger.Error("overflow write failed", zap.Error(err))
+		return false
+	}
+	return true
 }
 
 // Start launches the worker goroutine. Cancelling ctx causes a graceful
