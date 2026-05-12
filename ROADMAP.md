@@ -51,7 +51,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | # | Task | Blocked by | Owner | Status |
 |---|---|---|---|---|
 | 21 | Extract `internal/db/uuid.go` with shared `ParseUUID` / `UUIDString`; delete the private copies in `async/persister.go` and `worker/review.go`. | — | | ✅ `1adac9b` |
-| 22 | Drop `prd.md` / `design.md` / `techstack.md` / `mvp_todo_list.md` from `.gitignore` (case-insensitive match on macOS hides the real PRD.md / DESIGN.md / etc.). Commit the source-of-truth markdown. | — | | |
+| 22 | Drop `prd.md` / `design.md` / `techstack.md` / `mvp_todo_list.md` from `.gitignore` (case-insensitive match on macOS hides the real PRD.md / DESIGN.md / etc.). Commit the source-of-truth markdown. | — | | ✅ `b9431d0` |
 | 23 | Add `/api/bias-firewall-api` and `/api/audit-archive` to `.gitignore` so stray local builds don't get committed. | — | | |
 
 ---
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #22, #23 — both gitignore cleanups, independent.
+**Available now:** #23 — last item, ignore local Go build outputs.
 
-**Completed:** ~~#1~~ through ~~#21~~ — 🔴 + 🟠 + 🟡 sprints closed, plus the UUID-helper consolidation (also a quiet bugfix for un-padded UUIDs in logs).
+**Completed:** ~~#1~~ through ~~#22~~ — only one task left.
 
 ---
 
