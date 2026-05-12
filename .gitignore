@@ -10,6 +10,14 @@ vendor/
 coverage.out
 coverage.html
 
+# Host-built binaries from `go build ./cmd/<name>` runs in api/. The Docker
+# image (api/Dockerfile) compiles inside the builder stage, never picking
+# these up; we want to make sure a stray local build doesn't get committed.
+/api/server
+/api/bias-firewall-api
+/api/audit-archive
+/api/persister-drain
+
 # ── Next.js / Node ────────────────────────────────────────────────────────────
 node_modules/
 .next/
