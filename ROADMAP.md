@@ -38,7 +38,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 | # | Task | Blocked by | Owner | Status |
 |---|---|---|---|---|
-| 14 | Move `chimiddleware.Timeout(55*time.Millisecond)` out of the global chain into the `r.Route("/v1")` subtree so `/health` and `/ready` aren't preempted under DB stress. | — | | |
+| 14 | Move `chimiddleware.Timeout(55*time.Millisecond)` out of the global chain into the `r.Route("/v1")` subtree so `/health` and `/ready` aren't preempted under DB stress. | — | | ✅ `de097b6` |
 | 15 | In `internal/async/persister.go` normalise zero-length and literal `"null"` MetricResults bytes to `[]`. | — | | |
 | 16 | Unit test: submit an `EvaluationEvent` with empty MetricResults; assert `audit_log.details = '[]'::jsonb`. | #15 | | |
 | 17 | Replace `Persister.dropped uint64` with an OTel counter `bias_firewall.persister.dropped_total` with a `verdict` attribute. | — | | |
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #14, #15, #17, #18, #21, #22, #23.
+**Available now:** #15, #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#13~~ — full 🔴 hotfix sprint + full 🟠 security/perf sprint.
+**Completed:** ~~#1~~ through ~~#14~~ — 🔴 hotfix sprint + 🟠 security sprint + first 🟡 reliability item (timeout scoping).
 
 ---
 
