@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -251,7 +250,7 @@ func (p *Persister) Replay(ctx context.Context, q *sqlc.Queries, ev EvaluationEv
 }
 
 func (p *Persister) persistWithQueries(ctx context.Context, q *sqlc.Queries, ev EvaluationEvent) error {
-	pipelineUUID, err := parseUUID(ev.PipelineID)
+	pipelineUUID, err := db.ParseUUID(ev.PipelineID)
 	if err != nil {
 		return fmt.Errorf("invalid pipeline_id: %w", err)
 	}
@@ -293,8 +292,8 @@ func (p *Persister) persistWithQueries(ctx context.Context, q *sqlc.Queries, ev 
 			return fmt.Errorf("enqueue review: %w", err)
 		}
 		notif := ReviewNotification{
-			ReviewID:   uuidString(review.ID),
-			DecisionID: uuidString(decision.ID),
+			ReviewID:   db.UUIDString(review.ID),
+			DecisionID: db.UUIDString(decision.ID),
 			PipelineID: ev.PipelineID,
 			Verdict:    ev.Verdict,
 			Reason:     ev.Reason,
@@ -307,7 +306,7 @@ func (p *Persister) persistWithQueries(ctx context.Context, q *sqlc.Queries, ev 
 	if ev.Verdict == "BLOCK" && p.webhooks != nil {
 		p.webhooks.Submit(WebhookEvent{
 			PipelineID: ev.PipelineID,
-			DecisionID: uuidString(decision.ID),
+			DecisionID: db.UUIDString(decision.ID),
 			Verdict:    ev.Verdict,
 			Reason:     ev.Reason,
 			RuleID:     ev.FailedRuleID,
@@ -343,17 +342,4 @@ func normaliseAuditDetails(raw []byte) []byte {
 	return raw
 }
 
-func parseUUID(s string) (pgtype.UUID, error) {
-	var u pgtype.UUID
-	if err := u.Scan(s); err != nil {
-		return u, err
-	}
-	return u, nil
-}
-
-func uuidString(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return fmt.Sprintf("%x-%x-%x-%x-%x", u.Bytes[0:4], u.Bytes[4:6], u.Bytes[6:8], u.Bytes[8:10], u.Bytes[10:16])
-}
+// parseUUID + uuidString moved to internal/db/uuid.go (task 21).

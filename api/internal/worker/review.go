@@ -79,9 +79,9 @@ func (rp *ReviewProcessor) Run(ctx context.Context) {
 
 		if rp.notifier != nil {
 			rp.notifier.Notify(ctx, async.ReviewNotification{
-				ReviewID:   uuidString(item.ID),
-				DecisionID: uuidString(item.DecisionID),
-				PipelineID: uuidString(item.PipelineID),
+				ReviewID:   db.UUIDString(item.ID),
+				DecisionID: db.UUIDString(item.DecisionID),
+				PipelineID: db.UUIDString(item.PipelineID),
 				Verdict:    "REVIEW",
 			})
 		}
@@ -97,25 +97,4 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-func uuidString(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return formatUUID(u.Bytes)
-}
-
-func formatUUID(b [16]byte) string {
-	const hex = "0123456789abcdef"
-	out := make([]byte, 36)
-	j := 0
-	for i := 0; i < 16; i++ {
-		if i == 4 || i == 6 || i == 8 || i == 10 {
-			out[j] = '-'
-			j++
-		}
-		out[j] = hex[b[i]>>4]
-		out[j+1] = hex[b[i]&0x0f]
-		j += 2
-	}
-	return string(out)
-}
+// uuidString / formatUUID moved to internal/db/uuid.go (task 21).

@@ -163,13 +163,13 @@ func drainBatch(
 			// row will surface again on the next cycle but won't block
 			// the rest.
 			logger.Error("malformed overflow payload, skipping",
-				zap.String("overflow_id", uuidText(row.ID)),
+				zap.String("overflow_id", db.UUIDString(row.ID)),
 				zap.Error(err),
 			)
 			continue
 		}
 		if err := persister.Replay(ctx, q, ev); err != nil {
-			return 0, fmt.Errorf("replay overflow id=%s: %w", uuidText(row.ID), err)
+			return 0, fmt.Errorf("replay overflow id=%s: %w", db.UUIDString(row.ID), err)
 		}
 		ids = append(ids, row.ID)
 	}
@@ -212,21 +212,5 @@ func buildNotifier(ctx context.Context, logger *zap.Logger) async.Notifier {
 	return n
 }
 
-func uuidText(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	const hex = "0123456789abcdef"
-	out := make([]byte, 36)
-	j := 0
-	for i := 0; i < 16; i++ {
-		if i == 4 || i == 6 || i == 8 || i == 10 {
-			out[j] = '-'
-			j++
-		}
-		out[j] = hex[u.Bytes[i]>>4]
-		out[j+1] = hex[u.Bytes[i]&0x0f]
-		j += 2
-	}
-	return string(out)
-}
+// uuidText was a local copy of UUID formatting; now using db.UUIDString
+// from internal/db/uuid.go (task 21).

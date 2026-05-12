@@ -112,7 +112,7 @@ func (w *WebhookDeliverer) run(ctx context.Context) {
 }
 
 func (w *WebhookDeliverer) deliver(ctx context.Context, ev WebhookEvent) error {
-	pipelineUUID, err := parseUUID(ev.PipelineID)
+	pipelineUUID, err := db.ParseUUID(ev.PipelineID)
 	if err != nil {
 		return fmt.Errorf("invalid pipeline_id: %w", err)
 	}
