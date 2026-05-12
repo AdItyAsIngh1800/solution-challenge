@@ -40,7 +40,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 |---|---|---|---|---|
 | 14 | Move `chimiddleware.Timeout(55*time.Millisecond)` out of the global chain into the `r.Route("/v1")` subtree so `/health` and `/ready` aren't preempted under DB stress. | — | | ✅ `de097b6` |
 | 15 | In `internal/async/persister.go` normalise zero-length and literal `"null"` MetricResults bytes to `[]`. | — | | ✅ `a213577` |
-| 16 | Unit test: submit an `EvaluationEvent` with empty MetricResults; assert `audit_log.details = '[]'::jsonb`. | #15 | | |
+| 16 | Unit test: submit an `EvaluationEvent` with empty MetricResults; assert `audit_log.details = '[]'::jsonb`. | #15 | | ✅ `206a685` |
 | 17 | Replace `Persister.dropped uint64` with an OTel counter `bias_firewall.persister.dropped_total` with a `verdict` attribute. | — | | |
 | 18 | Add `persister_overflow (id, payload jsonb, attempted_at)` to `schema.sql`; `CreateOverflow` / `ClaimOverflowBatch` / `DeleteOverflow` queries in `query.sql`; run `sqlc generate`. | — | | |
 | 19 | When the persister channel is full, write the event to `persister_overflow` synchronously (5ms ctx timeout) before counting it as dropped. | #17, #18 | | |
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #16 (persister integration test, unblocked by #15), #17, #18, #21, #22, #23.
+**Available now:** #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#15~~ — 🔴 hotfix sprint + 🟠 security sprint + first two 🟡 reliability items (timeout scoping, audit-details normalisation).
+**Completed:** ~~#1~~ through ~~#16~~ — 🔴 hotfix sprint + 🟠 security sprint + audit-details fixes (timeout scoping, normalisation, integration test).
 
 ---
 
