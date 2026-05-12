@@ -32,7 +32,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | 10 | k6 sub-scenario in `tests/load/evaluate.k6.js` that intentionally exceeds the cap and asserts `429` + `Retry-After`. | #8 | | ✅ `e310f13` |
 | 11 | Wrap `r.Body` with `http.MaxBytesReader(w, r.Body, 64<<10)` at the top of `EvaluateHandler`; map `http.MaxBytesError` → `413`. | — | | ✅ `2407838` |
 | 12 | Create `api/Dockerfile` — multi-stage `golang:1.24-alpine` builder + `gcr.io/distroless/static-debian12:nonroot` runtime. `CGO_ENABLED=0`, `-trimpath`, `-ldflags="-s -w"`. | — | | ✅ `1557538` |
-| 13 | Add `api/.dockerignore` excluding `.git`, `.agents`, `tests/`, `*.md` from the build context. | #12 | | |
+| 13 | Add `api/.dockerignore` excluding `.git`, `.agents`, `tests/`, `*.md` from the build context. | #12 | | ✅ `44d0749` |
 
 ## 🟡 Reliability & integrity
 
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #13 (dockerignore, unblocked by #12), #14, #15, #17, #18, #21, #22, #23.
+**Available now:** #14, #15, #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#12~~ — 🟠 sprint nearly closed (only #13 left).
+**Completed:** ~~#1~~ through ~~#13~~ — full 🔴 hotfix sprint + full 🟠 security/perf sprint.
 
 ---
 
