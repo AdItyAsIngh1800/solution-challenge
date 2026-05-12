@@ -78,6 +78,7 @@ returns a verdict synchronously. P99 latency target: **< 50 ms**.
 | `200` | Verdict returned (including BLOCK and REVIEW) |
 | `400` | Malformed JSON or missing required field |
 | `401` | Missing or invalid bearer token |
+| `413` | Request body exceeds 64 KiB |
 | `429` | Per-tenant rate limit exceeded |
 | `5xx` | Transient upstream — SDKs retry these |
 

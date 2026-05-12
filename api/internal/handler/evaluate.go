@@ -16,6 +16,13 @@ import (
 
 const idempotencyTTL = 60 * time.Second
 
+// MaxEvaluateBodyBytes caps the request body for POST /v1/evaluate. The
+// documented payload (pipeline_id, decision, attributes, optional model_output
+// / cohort_stats / context) is comfortably < 16 KiB even with rich cohort
+// stats; 64 KiB leaves headroom without giving a malicious caller a way to
+// burn memory.
+const MaxEvaluateBodyBytes int64 = 64 << 10
+
 type EvaluateHandler struct {
 	logger    *zap.Logger
 	pgPool    *db.Pool
@@ -51,8 +58,23 @@ type EvaluateResponse struct {
 }
 
 func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
+	// Cap the body before any allocation. MaxBytesReader hooks into the
+	// ResponseWriter so once tripped the connection is also closed cleanly
+	// instead of being held open by a malicious client streaming gigabytes.
+	r.Body = http.MaxBytesReader(w, r.Body, MaxEvaluateBodyBytes)
+
 	var req EvaluateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.logger.Warn("evaluate body exceeded limit",
+				zap.Int64("limit_bytes", maxBytesErr.Limit),
+			)
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+				"error": "request body exceeds 64 KiB",
+			})
+			return
+		}
 		h.logger.Error("failed to decode request body", zap.Error(err))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request payload"})
 		return
