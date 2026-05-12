@@ -233,6 +233,24 @@ func (p *Persister) run(ctx context.Context) {
 }
 
 func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
+	return p.persistWithQueries(ctx, p.queries, ev)
+}
+
+// Replay re-applies an EvaluationEvent through the persistence pipeline,
+// scoped to a caller-supplied *sqlc.Queries (typically obtained from
+// sqlc.New(tx) on an in-flight transaction). Used by cmd/persister-drain
+// to wrap the claim-replay-delete sequence in a single transaction for
+// at-least-once semantics: if anything fails, the whole batch rolls back
+// and the overflow rows remain reclaimable on the next drain cycle.
+//
+// Webhook and notifier side effects are best-effort and may fire even if
+// the enclosing transaction later rolls back — consumers must remain
+// idempotent on decision_id, which they already are for the live path.
+func (p *Persister) Replay(ctx context.Context, q *sqlc.Queries, ev EvaluationEvent) error {
+	return p.persistWithQueries(ctx, q, ev)
+}
+
+func (p *Persister) persistWithQueries(ctx context.Context, q *sqlc.Queries, ev EvaluationEvent) error {
 	pipelineUUID, err := parseUUID(ev.PipelineID)
 	if err != nil {
 		return fmt.Errorf("invalid pipeline_id: %w", err)
@@ -250,7 +268,7 @@ func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
 		return fmt.Errorf("marshal decision metadata: %w", err)
 	}
 
-	decision, err := p.queries.CreateDecision(ctx, sqlc.CreateDecisionParams{
+	decision, err := q.CreateDecision(ctx, sqlc.CreateDecisionParams{
 		PipelineID: pipelineUUID,
 		Verdict:    ev.Verdict,
 		Metadata:   metadata,
@@ -259,7 +277,7 @@ func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
 		return fmt.Errorf("create decision: %w", err)
 	}
 
-	if _, err := p.queries.CreateAuditLog(ctx, sqlc.CreateAuditLogParams{
+	if _, err := q.CreateAuditLog(ctx, sqlc.CreateAuditLogParams{
 		DecisionID: decision.ID,
 		Details:    normaliseAuditDetails(ev.MetricResults),
 	}); err != nil {
@@ -267,7 +285,7 @@ func (p *Persister) persist(ctx context.Context, ev EvaluationEvent) error {
 	}
 
 	if ev.Verdict == "BLOCK" || ev.Verdict == "REVIEW" {
-		review, err := p.queries.EnqueueReview(ctx, sqlc.EnqueueReviewParams{
+		review, err := q.EnqueueReview(ctx, sqlc.EnqueueReviewParams{
 			DecisionID: decision.ID,
 			PipelineID: pipelineUUID,
 		})
