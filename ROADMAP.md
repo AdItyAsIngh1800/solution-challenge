@@ -30,7 +30,7 @@ Failing or false controls; documented behaviour that doesn't match code.
 | 8 | Add `httprate.Limit(1000, time.Second, …)` keyed on Clerk subject inside the protected route group; emit `429` with `Retry-After: 1`. | — | | ✅ `66c97dc` |
 | 9 | Python + Node SDKs honour the `Retry-After` header on `429` and back off accordingly. Tests cover the header parse. | #8 | | ✅ `bbd2ddb` |
 | 10 | k6 sub-scenario in `tests/load/evaluate.k6.js` that intentionally exceeds the cap and asserts `429` + `Retry-After`. | #8 | | ✅ `e310f13` |
-| 11 | Wrap `r.Body` with `http.MaxBytesReader(w, r.Body, 64<<10)` at the top of `EvaluateHandler`; map `http.MaxBytesError` → `413`. | — | | |
+| 11 | Wrap `r.Body` with `http.MaxBytesReader(w, r.Body, 64<<10)` at the top of `EvaluateHandler`; map `http.MaxBytesError` → `413`. | — | | ✅ `2407838` |
 | 12 | Create `api/Dockerfile` — multi-stage `golang:1.24-alpine` builder + `gcr.io/distroless/static-debian12:nonroot` runtime. `CGO_ENABLED=0`, `-trimpath`, `-ldflags="-s -w"`. | — | | |
 | 13 | Add `api/.dockerignore` excluding `.git`, `.agents`, `tests/`, `*.md` from the build context. | #12 | | |
 
@@ -73,9 +73,9 @@ Failing or false controls; documented behaviour that doesn't match code.
 
 Tasks with no `Blocked by` — any team member can claim immediately.
 
-**Available now:** #11, #12, #14, #15, #17, #18, #21, #22, #23.
+**Available now:** #12, #14, #15, #17, #18, #21, #22, #23.
 
-**Completed:** ~~#1~~ through ~~#10~~ — full 🔴 hotfix sprint + the rate-limit chain (#8 → #9, #10).
+**Completed:** ~~#1~~ through ~~#11~~ — full 🔴 hotfix sprint + the rate-limit chain + body-size cap.
 
 ---
 
